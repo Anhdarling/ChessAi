@@ -1,0 +1,160 @@
+import flet as ft
+import chess
+from engine.ai import ChessAI
+
+LIGHT_SQUARE = "#F0D9B5"
+DARK_SQUARE = "#B58863"
+HIGHLIGHT = "#F6F669"
+LAST_MOVE = "#CDD16E"
+
+PIECES = {
+    "P": "♙", "N": "♘", "B": "♗", "R": "♖", "Q": "♕", "K": "♔",
+    "p": "♟", "n": "♞", "b": "♝", "r": "♜", "q": "♛", "k": "♚",
+}
+
+class ChessBoard(ft.Column):
+    def __init__(self, page: ft.Page):
+        super().__init__()
+        self.page = page
+        self.board = chess.Board()
+        self.ai = ChessAI()
+        self.selected_square = None
+        self.last_move = None
+        self.status_text = ft.Text(
+            "Lượt trắng đi",
+            color=ft.Colors.WHITE,
+            size=16,
+            weight=ft.FontWeight.BOLD,
+        )
+        self.controls = [
+            self.status_text,
+            self._build_board(),
+            self._build_controls(),
+        ]
+        self.spacing = 10
+
+    def _build_board(self):
+        self.squares = {}
+        rows = []
+        for rank in range(7, -1, -1):
+            row_controls = []
+            for file in range(8):
+                square = chess.square(file, rank)
+                btn = ft.Container(
+                    width=70,
+                    height=70,
+                    bgcolor=self._square_color(square),
+                    alignment=ft.alignment.center,
+                    on_click=lambda e, sq=square: self._on_square_click(sq),
+                    content=ft.Text("", size=40),
+                )
+                self.squares[square] = btn
+                row_controls.append(btn)
+            rows.append(ft.Row(controls=row_controls, spacing=0))
+        self._update_pieces()
+        return ft.Column(controls=rows, spacing=0)
+
+    def _build_controls(self):
+        return ft.Row(
+            controls=[
+                ft.ElevatedButton(
+                    "Ván mới",
+                    on_click=self._new_game,
+                    bgcolor=ft.Colors.GREEN_700,
+                    color=ft.Colors.WHITE,
+                ),
+                ft.ElevatedButton(
+                    "Đi lại",
+                    on_click=self._undo_move,
+                    bgcolor=ft.Colors.ORANGE_700,
+                    color=ft.Colors.WHITE,
+                ),
+            ],
+            alignment=ft.MainAxisAlignment.CENTER,
+            spacing=20,
+        )
+
+    def _square_color(self, square):
+        file = chess.square_file(square)
+        rank = chess.square_rank(square)
+        return LIGHT_SQUARE if (file + rank) % 2 == 0 else DARK_SQUARE
+
+    def _update_pieces(self):
+        for square, container in self.squares.items():
+            piece = self.board.piece_at(square)
+            container.content.value = PIECES.get(piece.symbol(), "") if piece else ""
+
+    def _highlight_squares(self):
+        for square, container in self.squares.items():
+            if square == self.selected_square:
+                container.bgcolor = HIGHLIGHT
+            elif self.last_move and square in [self.last_move.from_square, self.last_move.to_square]:
+                container.bgcolor = LAST_MOVE
+            else:
+                container.bgcolor = self._square_color(square)
+        if self.selected_square is not None:
+            for move in self.board.legal_moves:
+                if move.from_square == self.selected_square:
+                    self.squares[move.to_square].bgcolor = "#96BC4B"
+
+    def _on_square_click(self, square):
+        if self.board.is_game_over():
+            return
+        if self.selected_square is None:
+            piece = self.board.piece_at(square)
+            if piece and piece.color == self.board.turn:
+                self.selected_square = square
+        else:
+            move = chess.Move(self.selected_square, square)
+            promotion_move = chess.Move(self.selected_square, square, promotion=chess.QUEEN)
+            if move in self.board.legal_moves or promotion_move in self.board.legal_moves:
+                actual_move = promotion_move if promotion_move in self.board.legal_moves else move
+                self.board.push(actual_move)
+                self.last_move = actual_move
+                self.selected_square = None
+                self._refresh()
+                if not self.board.is_game_over():
+                    self._ai_move()
+            else:
+                piece = self.board.piece_at(square)
+                self.selected_square = square if (piece and piece.color == self.board.turn) else None
+        self._highlight_squares()
+        self.page.update()
+
+    def _ai_move(self):
+        self.status_text.value = "AI đang suy nghĩ..."
+        self.page.update()
+        move = self.ai.get_best_move(self.board)
+        if move:
+            self.board.push(move)
+            self.last_move = move
+        self._refresh()
+
+    def _refresh(self):
+        self._update_pieces()
+        self._highlight_squares()
+        if self.board.is_checkmate():
+            winner = "Trắng" if self.board.turn == chess.BLACK else "Đen"
+            self.status_text.value = f"Chiếu hết! {winner} thắng!"
+        elif self.board.is_stalemate():
+            self.status_text.value = "Hòa cờ!"
+        elif self.board.turn == chess.WHITE:
+            self.status_text.value = "Lượt trắng đi"
+        else:
+            self.status_text.value = "Lượt đen đi (AI)"
+        self.page.update()
+
+    def _new_game(self, e):
+        self.board.reset()
+        self.selected_square = None
+        self.last_move = None
+        self.status_text.value = "Ván mới - Lượt trắng đi"
+        self._refresh()
+
+    def _undo_move(self, e):
+        if len(self.board.move_stack) >= 2:
+            self.board.pop()
+            self.board.pop()
+            self.last_move = self.board.peek() if self.board.move_stack else None
+            self.selected_square = None
+            self._refresh()
